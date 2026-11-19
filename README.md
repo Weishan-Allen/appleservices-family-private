@@ -236,6 +236,14 @@ Each account may require its own first SMS verification in its dashboard.
 
 ## Experimental Linux FamilyKit inspection
 
+The `aps.ActivateClientPush` Go API now implements the first device-activation
+request and checks that the returned client certificate matches its newly
+generated private key. It requires operator-supplied FairPlay signing material;
+none is bundled or generated from an Apple Account password. Offline tests run
+in a Linux container, but Apple issuance, courier acceptance, account binding,
+and a complete Linux-only login have **not** been verified. Do not use a
+production identity for this experiment.
+
 `tools/familyinspect` can use an explicitly selected HTTPS anisette-v3 server
 on Linux for **read-only** FamilyKit discovery. This is not a replacement for
 the Windows native identity and has not been validated against a live Apple

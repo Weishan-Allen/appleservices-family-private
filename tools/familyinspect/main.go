@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -403,6 +404,7 @@ func safeFamilyActionIdentifiers(data []byte) []string {
 
 func run() error {
 	dir := flag.String("dir", "", "bound account directory")
+	anisetteURL := flag.String("anisette-url", "", "explicit HTTPS anisette-v3 server for experimental Linux read-only inspection")
 	gsaCheckpoint := flag.String("gsa", "", "optional fresh private GSA checkpoint for family app tokens")
 	dump := flag.String("dump", "", "new private raw family response")
 	listEndpoints := flag.Bool("list-endpoints", false, "print safe family endpoint keys, hosts and paths")
@@ -425,6 +427,9 @@ func run() error {
 	acceptInvite := flag.String("accept-invite", "", "private invite checkpoint bound to this account")
 	safeJSON := flag.Bool("safe-json", false, "print one redacted machine-readable family status line")
 	flag.Parse()
+	if runtime.GOOS == "linux" && (*createFamily || *shareICloudStorage || *joinSharedStorage || *addPoolMemberDir != "" || *removePoolMemberDir != "" || *inviteAccountDir != "" || *acceptInvite != "") {
+		return errors.New("Linux FamilyKit verification is read-only; family mutations require the verified Windows identity")
+	}
 	if *inspectICloudSharingUI {
 		*inspectSubscriptions = true
 	}
@@ -503,14 +508,10 @@ func run() error {
 	if _, err := plist.Unmarshal(data, &hardware); err != nil || len(hardware.Push.Token) != 32 {
 		return errors.New("bound APS token unavailable")
 	}
-	library, _ := filepath.Abs(".cache/openbubbles-store/rust_lib_bluebubbles.dll")
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
-	native, err := nativeadi.NewClient(nativeadi.Config{LibraryPath: library, ProfileDir: profile, Python: "python", Identifier: device.Identifier, Serial: device.SerialNumber, PushToken: hardware.Push.Token})
+	native, err := newFamilyAuth(ctx, *dir, profile, device, hardware.Push.Token, saved.AppleID, *anisetteURL)
 	if err != nil {
-		return err
-	}
-	if err := native.Start(ctx); err != nil {
 		return err
 	}
 	defer native.Close()
@@ -532,7 +533,9 @@ func run() error {
 	for key, value := range headers {
 		request.Header.Set(key, value)
 	}
-	request.Header.Set("User-Agent", "Setup/1.0 CFNetwork/1408.0.4 Darwin/22.5.0")
+	if runtime.GOOS == "windows" {
+		request.Header.Set("User-Agent", "Setup/1.0 CFNetwork/1408.0.4 Darwin/22.5.0")
+	}
 	request.Header.Set("X-MMe-Country", "CN")
 	request.Header.Set("X-MMe-Language", "en-US")
 	request.Header.Set("X-Apple-Locale", "en_US")
@@ -605,8 +608,10 @@ func run() error {
 		for key, value := range headers {
 			request.Header.Set(key, value)
 		}
-		request.Header.Set("User-Agent", "com.apple.Preferences/1.0 CFNetwork/1408.0.4 Darwin/22.5.0")
-		request.Header.Set("X-MMe-Client-Info", "<MacBookPro15,1> <Mac OS X;13.1;22C65> <com.apple.AppleAccount/1.0 (com.apple.systempreferences.AppleIDSettings/1)>")
+		if runtime.GOOS == "windows" {
+			request.Header.Set("User-Agent", "com.apple.Preferences/1.0 CFNetwork/1408.0.4 Darwin/22.5.0")
+			request.Header.Set("X-MMe-Client-Info", "<MacBookPro15,1> <Mac OS X;13.1;22C65> <com.apple.AppleAccount/1.0 (com.apple.systempreferences.AppleIDSettings/1)>")
+		}
 		request.Header.Set("X-MMe-Country", "CN")
 		request.Header.Set("X-MMe-Language", "en-US")
 		request.Header.Set("Accept", "application/json, text/plist, application/x-plist")
@@ -1780,7 +1785,7 @@ func localFamilyVerificationCode(targetDir string) (string, error) {
 	return code, nil
 }
 
-func ephemeralFamilyPET(ctx context.Context, native *nativeadi.Client, pushToken []byte, targetDir string, target appleservices.Session, password string) (string, error) {
+func ephemeralFamilyPET(ctx context.Context, native familyAuth, pushToken []byte, targetDir string, target appleservices.Session, password string) (string, error) {
 	cookies := map[string][]gsa.CookieKV{}
 	for _, cookie := range target.Cookies {
 		cookies[cookie.URL] = append(cookies[cookie.URL], gsa.CookieKV{Name: cookie.Name, Value: cookie.Value})

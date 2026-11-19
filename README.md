@@ -233,3 +233,24 @@ The script starts one unified hub at `18741` and one isolated dashboard and
 worker per account on `18742`, `18743`, and so on. Credentials are passed
 through the child process environment and are not placed on the command line.
 Each account may require its own first SMS verification in its dashboard.
+
+## Experimental Linux FamilyKit inspection
+
+`tools/familyinspect` can use an explicitly selected HTTPS anisette-v3 server
+on Linux for **read-only** FamilyKit discovery. This is not a replacement for
+the Windows native identity and has not been validated against a live Apple
+account on Linux. The main server's FI actions remain disabled.
+
+The probe requires an isolated, previously authenticated account directory
+with `session.json`, `icloud-accepted.json`, `device.json`, and a matching
+`native-adi/hw_info.plist` containing that device's APS token. It also requires
+the `com.apple.gs.icloud.family.auth` app token. Do not copy a production
+device's identity or APS token to a shared Linux host.
+
+On Linux, pass `-anisette-url https://<your-server>` explicitly. The probe
+binds its private `fi-anisette-remote.json` provisioning state to the account,
+device identifier, and server. It rejects an incompatible client-info platform
+and refuses all family mutations. A successful build or offline test does not
+prove that Apple will accept the live request or that the returned membership
+belongs to the intended account; verify that separately with a dedicated test
+account before enabling any FI operation.

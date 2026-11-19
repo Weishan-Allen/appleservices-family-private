@@ -1,10 +1,106 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"maps"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/Laky-64/appleservices/anisette"
 )
+
+type fakeFamilyProvider struct {
+	headers map[string]string
+	state   anisette.State
+}
+
+func (p fakeFamilyProvider) Headers() (map[string]string, error) { return p.headers, nil }
+func (p fakeFamilyProvider) State() anisette.State               { return p.state }
+
+func TestFamilyAnisetteURLRequiresExplicitHTTPS(t *testing.T) {
+	for _, raw := range []string{"", "http://example.test", "https://user@example.test", "https://example.test/path", "https://example.test/?secret=x"} {
+		if _, err := familyAnisetteURL(raw); err == nil {
+			t.Fatalf("accepted unsafe anisette URL %q", raw)
+		}
+	}
+	if got, err := familyAnisetteURL("https://example.test/"); err != nil || got != "https://example.test" {
+		t.Fatalf("unexpected anisette URL %q, %v", got, err)
+	}
+}
+
+func TestFamilyRemoteStateBindsServerAccountAndDevice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fi-anisette-remote.json")
+	id := bytes.Repeat([]byte{1}, 16)
+	state, err := loadFamilyRemoteState(path, "https://example.test", "account", id)
+	if err != nil || !bytes.Equal(state.Identifier, id) {
+		t.Fatalf("fresh bound state: %v", err)
+	}
+	auth := familyRemoteAuth{statePath: path, server: "https://example.test", accountHash: "account"}
+	state.AdiPB = []byte("provisioned")
+	if err := auth.saveState(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadFamilyRemoteState(path, "https://example.test", "account", id); err != nil {
+		t.Fatalf("matching state rejected: %v", err)
+	}
+	for _, binding := range []struct {
+		server, account string
+		id              []byte
+	}{
+		{"https://other.test", "account", id},
+		{"https://example.test", "other", id},
+		{"https://example.test", "account", bytes.Repeat([]byte{2}, 16)},
+	} {
+		if _, err := loadFamilyRemoteState(path, binding.server, binding.account, binding.id); err == nil {
+			t.Fatal("accepted state bound to another identity")
+		}
+	}
+}
+
+func TestFamilyRemoteHeadersFailClosedBeforeSavingState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fi-anisette-remote.json")
+	state := anisette.State{Identifier: bytes.Repeat([]byte{1}, 16), AdiPB: []byte("provisioned")}
+	headers := map[string]string{
+		"X-Mme-Device-Id": "01010101-0101-0101-0101-010101010101",
+		"X-Apple-I-MD-LU": state.MDLU(),
+		"X-Apple-I-MD":    "machine-data", "X-Apple-I-MD-M": "machine-signature", "X-Apple-I-MD-RINFO": "17106176",
+		"X-Mme-Client-Info": "<MacBookPro> <Mac OS X;13.1;22C65>", "User-Agent": "akd-test",
+	}
+	newAuth := func(h map[string]string) *familyRemoteAuth {
+		return &familyRemoteAuth{
+			provider: fakeFamilyProvider{headers: h, state: state}, statePath: path,
+			server: "https://example.test", accountHash: "account",
+			identifier: state.Identifier, serial: "serial",
+		}
+	}
+	bad := maps.Clone(headers)
+	bad["X-Mme-Device-Id"] = "02020202-0202-0202-0202-020202020202"
+	if _, err := newAuth(bad).Headers(); err == nil {
+		t.Fatal("accepted headers for another device")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("persisted state before validating headers")
+	}
+	bad = maps.Clone(headers)
+	bad["X-Mme-Client-Info"] = "<Android> <Android;16>"
+	if _, err := newAuth(bad).Headers(); err == nil {
+		t.Fatal("accepted incompatible client-info platform")
+	}
+	got, err := newAuth(maps.Clone(headers)).Headers()
+	if err != nil || got["X-Apple-I-SRL-NO"] != "serial" {
+		t.Fatalf("bound headers rejected: %v", err)
+	}
+	if _, err := loadFamilyRemoteState(path, "https://example.test", "account", state.Identifier); err != nil {
+		t.Fatalf("validated state was not saved: %v", err)
+	}
+	if _, err := newAuth(headers).Code(context.Background()); err == nil {
+		t.Fatal("Linux read-only identity produced a verification code")
+	}
+}
 
 func TestSafeFamilyUIFormsOmitsValuesAndResolvesAppleAction(t *testing.T) {
 	origin, _ := url.Parse("https://setup.icloud.com/setup/mac/family/setupFamilyUI")

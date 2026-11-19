@@ -266,6 +266,12 @@ func run() (runErr error) {
 			return err
 		}
 		defer localADI.Close()
+		if device.SerialNumber == "" {
+			device.SerialNumber = serial
+			if err := store.SaveDevice(device); err != nil {
+				return fmt.Errorf("could not persist native device serial: %w", err)
+			}
+		}
 		// APPLESERVICES_REMOTE_ANISETTE keeps the local module for six-digit
 		// generation while headers come from the configured anisette server.
 		// The two were once the same code path, so this isolates which of them

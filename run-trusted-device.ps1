@@ -54,7 +54,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 } finally { Pop-Location }
 
-$taskArgs = @('-native-adi', '-dir', $StateDir, '-adi-dll', $ADILibrary, '-python', $Python, '-twofactor', 'sms', '-refresh-every', $RefreshEvery)
+$taskArgs = @('-native-push', '-native-adi', '-dir', $StateDir, '-adi-dll', $ADILibrary, '-python', $Python, '-twofactor', 'sms', '-refresh-every', $RefreshEvery)
 if ($Check) {
     & $taskExecutable @taskArgs -check
     if ($LASTEXITCODE -ne 0) { throw 'Local input check failed.' }

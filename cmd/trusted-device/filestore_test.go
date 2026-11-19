@@ -41,3 +41,22 @@ func TestLoadAcceptedICloudRequiresSameSavedAccount(t *testing.T) {
 		t.Fatal("cross-account accepted checkpoint was restored")
 	}
 }
+
+func TestSaveDevicePreservesIdentityWhenBindingSerial(t *testing.T) {
+	store := fileStore{dir: t.TempDir()}
+	device := &appleservices.Device{Identifier: make([]byte, 16), ProvisioningBlob: []byte("existing-provisioning")}
+	if err := store.SaveDevice(device); err != nil {
+		t.Fatal(err)
+	}
+	device.SerialNumber = "AS1234567890"
+	if err := store.SaveDevice(device); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LoadDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.SerialNumber != device.SerialNumber || string(loaded.ProvisioningBlob) != string(device.ProvisioningBlob) || string(loaded.Identifier) != string(device.Identifier) {
+		t.Fatal("binding the serial changed the device identity")
+	}
+}

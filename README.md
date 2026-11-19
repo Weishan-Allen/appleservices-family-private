@@ -279,3 +279,13 @@ account before enabling any FI operation.
   details URL returned HTTP 401. This does not establish whether APS, a device
   serial, or another FamilyKit identity check was missing. No member data was
   retrieved, and the production probe's APS requirement remains the default.
+
+  A follow-up on 2026-11-19 used the same dedicated test account with a
+  signature-verified Windows native ADI module, a real 32-byte APS token, and
+  a persisted device serial. Both the Windows native probe and a local Debian
+  container's read-only probe with the bound APS identity loaded the family
+  URL bag, then received HTTP 401 from family details. Neither returned member
+  data. This rules out the omitted APS header as the sole explanation for the
+  earlier Linux result, but does not establish the account's organizer status
+  or whether FamilyKit's API requirements have changed. Linux FI mutations
+  remain disabled.

@@ -26,6 +26,7 @@ func run(args []string, input io.Reader, output, errOutput io.Writer) error {
 	flags.SetOutput(errOutput)
 	appleID := flags.String("appleid", "", "Apple ID (or APPLESERVICES_APPLEID)")
 	password := flags.String("password", "", "Apple ID password (prefer APPLESERVICES_PASSWORD)")
+	accountsFile := flags.String("accounts-file", "", "local accounts.txt containing one Apple ID and password; ignores the code URL")
 	dir := flags.String("dir", envOrDefault("APPLESERVICES_DIR", "./state"), "directory for device identity and trusted-session cookies")
 	factor := flags.String("twofactor", "trusted-device", "verification method: trusted-device or sms")
 	server := flags.String("anisette", "", "custom anisette server URL (default: public pool)")
@@ -38,6 +39,9 @@ func run(args []string, input io.Reader, output, errOutput io.Writer) error {
 	}
 	if strings.TrimSpace(*dir) == "" {
 		return fmt.Errorf("dir is required")
+	}
+	if *accountsFile != "" && (*appleID != "" || *password != "") {
+		return fmt.Errorf("accounts-file cannot be combined with command-line credentials")
 	}
 	store := fileStore{dir: *dir}
 	if *logout {
@@ -55,7 +59,13 @@ func run(args []string, input io.Reader, output, errOutput io.Writer) error {
 	default:
 		return fmt.Errorf("twofactor must be trusted-device or sms")
 	}
-	if strings.TrimSpace(*appleID) == "" || *password == "" {
+	if *accountsFile != "" {
+		var err error
+		*appleID, *password, err = readAccountsFile(*accountsFile)
+		if err != nil {
+			return err
+		}
+	} else if strings.TrimSpace(*appleID) == "" || *password == "" {
 		if *appleID == "" {
 			*appleID = os.Getenv("APPLESERVICES_APPLEID")
 		}

@@ -47,6 +47,7 @@ go build -o .\bin\login.exe ./cmd/login
 | --- | --- |
 | `-appleid` | Apple ID，也可用 `APPLESERVICES_APPLEID` |
 | `-password` | 账号密码，推荐通过脚本隐藏输入或 `APPLESERVICES_PASSWORD` 提供 |
+| `-accounts-file` | 从单账号 `accounts.txt` 读取账号和密码；忽略第三行取码地址，不与命令行凭据混用 |
 | `-dir` | 状态目录，默认 `./state`，也可用 `APPLESERVICES_DIR` |
 | `-twofactor` | `trusted-device`、`sms` 或 `circle` |
 | `-anisette` | 自定义 anisette 服务地址 |
@@ -99,6 +100,8 @@ _ = client
 
 状态目录含敏感认证数据，请保存在当前用户可访问的目录，不要上传到 Git。
 默认的 `state/` 已加入 `.gitignore`；使用自定义目录时自行排除。
+使用 `-accounts-file` 时不要将文件提交到仓库或挂载到不可信容器；
+验证码仍需手动输入，程序不会访问文件中的取码地址。
 
 ## 登录流程与修复
 

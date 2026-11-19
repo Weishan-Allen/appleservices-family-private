@@ -414,6 +414,50 @@ func (l *Login) SaveSession() error {
 	return nil
 }
 
+// PrepareFamilyReadState retains service-scoped tokens for a read-only
+// FamilyKit probe after iCloud authentication has completed.
+func (l *Login) PrepareFamilyReadState() (RestoredICloudSession, error) {
+	if l.client == nil || l.needsTwoFactor || l.result == nil || l.result.SessionPayload == nil {
+		return RestoredICloudSession{}, errors.New("appleservices: complete iCloud login before family inspection")
+	}
+	sess, err := l.store.LoadSession()
+	if err != nil || sess == nil || !strings.EqualFold(sess.AppleID, l.creds.AppleID) || sess.DSID != l.adsid {
+		return RestoredICloudSession{}, errors.New("appleservices: bound GSA session unavailable")
+	}
+	tokens := spdTokens(l.result.SessionPayload)
+	for _, service := range []string{"com.apple.gs.icloud.auth", "com.apple.gs.icloud.family.auth"} {
+		if tokens[service] != "" {
+			continue
+		}
+		issuer, ok := l.backend.(interface {
+			FetchAppToken(map[string]any, string) (string, error)
+		})
+		if !ok {
+			return RestoredICloudSession{}, errors.New("appleservices: family app-token issuer unavailable")
+		}
+		token, issueErr := issuer.FetchAppToken(l.result.SessionPayload, service)
+		if issueErr != nil {
+			return RestoredICloudSession{}, fmt.Errorf("appleservices: family app token %s unavailable: %w", service, issueErr)
+		}
+		if token == "" {
+			return RestoredICloudSession{}, fmt.Errorf("appleservices: family app token %s absent", service)
+		}
+		tokens[service] = token
+	}
+	if sess.Tokens == nil {
+		sess.Tokens = map[string]string{}
+	}
+	for _, service := range []string{"com.apple.gs.icloud.auth", "com.apple.gs.icloud.family.auth"} {
+		sess.Tokens[service] = tokens[service]
+	}
+	if err := l.store.SaveSession(sess); err != nil {
+		return RestoredICloudSession{}, fmt.Errorf("appleservices: save family read tokens: %w", err)
+	}
+	return RestoredICloudSession{DSID: l.client.DSID, ADSID: l.adsid,
+		MMEAuthToken: l.client.MMEAuthToken, CloudKitToken: l.client.CloudKitToken,
+		ServiceData: l.client.serviceData}, nil
+}
+
 func toGSASession(s Session) gsa.Session {
 	cookies := map[string][]gsa.CookieKV{}
 	for _, c := range s.Cookies {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Laky-64/appleservices/anisette"
@@ -142,6 +144,19 @@ func TestNumericIDValueAcceptsAppleIntegerShapes(t *testing.T) {
 		if got := numericIDValue(value); got != "" {
 			t.Fatalf("invalid ID accepted: %q for %T", got, value)
 		}
+	}
+}
+
+func TestFamilyPushTokenIsNeverInvented(t *testing.T) {
+	header := http.Header{}
+	setFamilyPushToken(header, nil)
+	setFamilyPushToken(header, []byte("short"))
+	if header.Get("X-APNS-Push-Token") != "" {
+		t.Fatal("missing APS identity produced a push token")
+	}
+	setFamilyPushToken(header, bytes.Repeat([]byte{0xab}, 32))
+	if got := header.Get("X-APNS-Push-Token"); got != strings.Repeat("AB", 32) {
+		t.Fatal("valid bound APS token was not forwarded")
 	}
 }
 

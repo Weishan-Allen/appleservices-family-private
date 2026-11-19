@@ -111,6 +111,12 @@ func tokenHeader(dsid, token string) string {
 	return base64.StdEncoding.EncodeToString([]byte(dsid + ":" + token))
 }
 
+func setFamilyPushToken(header http.Header, token []byte) {
+	if len(token) == 32 {
+		header.Set("X-APNS-Push-Token", strings.ToUpper(fmt.Sprintf("%x", token)))
+	}
+}
+
 func stringValue(v any) string {
 	s, _ := v.(string)
 	return s
@@ -405,6 +411,7 @@ func safeFamilyActionIdentifiers(data []byte) []string {
 func run() error {
 	dir := flag.String("dir", "", "bound account directory")
 	anisetteURL := flag.String("anisette-url", "", "explicit HTTPS anisette-v3 server for experimental Linux read-only inspection")
+	linuxNoAPS := flag.Bool("linux-no-aps", false, "experimental Linux-only read without an APS identity; never enables mutations")
 	gsaCheckpoint := flag.String("gsa", "", "optional fresh private GSA checkpoint for family app tokens")
 	dump := flag.String("dump", "", "new private raw family response")
 	listEndpoints := flag.Bool("list-endpoints", false, "print safe family endpoint keys, hosts and paths")
@@ -429,6 +436,9 @@ func run() error {
 	flag.Parse()
 	if runtime.GOOS == "linux" && (*createFamily || *shareICloudStorage || *joinSharedStorage || *addPoolMemberDir != "" || *removePoolMemberDir != "" || *inviteAccountDir != "" || *acceptInvite != "") {
 		return errors.New("Linux FamilyKit verification is read-only; family mutations require the verified Windows identity")
+	}
+	if *linuxNoAPS && runtime.GOOS != "linux" {
+		return errors.New("missing-APS experiment is Linux-only")
 	}
 	if *inspectICloudSharingUI {
 		*inspectSubscriptions = true
@@ -492,7 +502,7 @@ func run() error {
 	}
 	var device appleservices.Device
 	data, err = os.ReadFile(filepath.Join(*dir, "device.json"))
-	if err != nil || json.Unmarshal(data, &device) != nil || len(device.Identifier) != 16 || device.SerialNumber == "" {
+	if err != nil || json.Unmarshal(data, &device) != nil || len(device.Identifier) != 16 || (!*linuxNoAPS && device.SerialNumber == "") {
 		return errors.New("bound device unavailable")
 	}
 	var hardware struct {
@@ -501,12 +511,14 @@ func run() error {
 		} `plist:"push"`
 	}
 	profile := filepath.Join(*dir, "native-adi")
-	data, err = os.ReadFile(filepath.Join(profile, "hw_info.plist"))
-	if err != nil {
-		return errors.New("bound Mac hardware unavailable")
-	}
-	if _, err := plist.Unmarshal(data, &hardware); err != nil || len(hardware.Push.Token) != 32 {
-		return errors.New("bound APS token unavailable")
+	if !*linuxNoAPS {
+		data, err = os.ReadFile(filepath.Join(profile, "hw_info.plist"))
+		if err != nil {
+			return errors.New("bound Mac hardware unavailable")
+		}
+		if _, err := plist.Unmarshal(data, &hardware); err != nil || len(hardware.Push.Token) != 32 {
+			return errors.New("bound APS token unavailable")
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
@@ -618,7 +630,7 @@ func run() error {
 		request.Header.Set("Accept-Language", "en-US")
 		if fresno {
 			request.Header.Set("Content-Type", "application/x-plist")
-			request.Header.Set("X-APNS-Push-Token", strings.ToUpper(fmt.Sprintf("%x", hardware.Push.Token)))
+			setFamilyPushToken(request.Header, hardware.Push.Token)
 		}
 		request.Header.Set("Authorization", "Basic "+tokenHeader(accepted.Session.DSID, accepted.Session.Tokens["mmeAuthToken"]))
 		// Apple's current macOS FamilyKit client binds Basic and both GS app

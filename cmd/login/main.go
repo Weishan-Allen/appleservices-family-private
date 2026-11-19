@@ -30,6 +30,7 @@ func run(args []string, input io.Reader, output, errOutput io.Writer) error {
 	dir := flags.String("dir", envOrDefault("APPLESERVICES_DIR", "./state"), "directory for device identity and trusted-session cookies")
 	factor := flags.String("twofactor", "trusted-device", "verification method: trusted-device or sms")
 	server := flags.String("anisette", "", "custom anisette server URL (default: public pool)")
+	familyRead := flags.Bool("family-read-state", false, "prepare a private read-only FamilyKit checkpoint after iCloud login")
 	logout := flags.Bool("logout", false, "clear local trusted-session cookies and exit")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -94,6 +95,16 @@ func run(args []string, input io.Reader, output, errOutput io.Writer) error {
 	fmt.Fprintln(errOutput, "Completing iCloud login ...")
 	if _, err := login.Client(); err != nil {
 		return err
+	}
+	if *familyRead {
+		accepted, err := login.PrepareFamilyReadState()
+		if err != nil {
+			return err
+		}
+		if err := store.SaveAcceptedICloud(accepted); err != nil {
+			return err
+		}
+		fmt.Fprintln(output, "Private family read checkpoint saved.")
 	}
 	// Do not print account IDs, credentials, cookies, or tokens.
 	fmt.Fprintln(output, "iCloud authentication successful. Session cookies saved.")

@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -98,5 +100,41 @@ func TestVerificationResendAndMethodSwitchUseSameLogin(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "123456") {
 		t.Fatal("printed verification code")
+	}
+}
+
+func TestFamilyCheckpointRequiresBoundSessionAndPrivateFile(t *testing.T) {
+	store := fileStore{dir: t.TempDir()}
+	accepted := appleservices.RestoredICloudSession{DSID: "icloud-dsid", ADSID: "gsa-adsid", MMEAuthToken: "private-token"}
+	if err := store.SaveAcceptedICloud(accepted); err == nil {
+		t.Fatal("accepted checkpoint without a bound session")
+	}
+	if err := store.SaveSession(&appleservices.Session{AppleID: "owner@example.test", DSID: "gsa-adsid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAcceptedICloud(accepted); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(store.dir + "/icloud-accepted.json")
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
+		t.Fatal("checkpoint not owner-only")
+	}
+	var checkpoint struct {
+		Session struct {
+			AppleID string
+			DSID    string
+			Tokens  map[string]string
+		}
+		ADSID string `json:"adsid"`
+	}
+	data, err := os.ReadFile(store.dir + "/icloud-accepted.json")
+	if err != nil || json.Unmarshal(data, &checkpoint) != nil || checkpoint.Session.AppleID != "owner@example.test" || checkpoint.Session.DSID != accepted.DSID || checkpoint.ADSID != accepted.ADSID || checkpoint.Session.Tokens["mmeAuthToken"] != accepted.MMEAuthToken {
+		t.Fatal("checkpoint format or binding mismatch")
+	}
+	if err := store.SaveSession(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store.acceptedPath()); !os.IsNotExist(err) {
+		t.Fatal("logout retained the private family checkpoint")
 	}
 }

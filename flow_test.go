@@ -368,6 +368,47 @@ func TestSessionSaveFailureDoesNotReturnSuccess(t *testing.T) {
 
 type verifiedBackend struct{ *fakeBackend }
 
+type familyTokenBackend struct{ *fakeBackend }
+
+func (b *familyTokenBackend) FetchAppToken(_ map[string]any, service string) (string, error) {
+	return "issued:" + service, nil
+}
+
+func TestPrepareFamilyReadStateRequiresAcceptedLoginAndBoundTokens(t *testing.T) {
+	s := &memoryStore{}
+	b := &familyTokenBackend{&fakeBackend{results: []*gsa.LoginResult{testResult(false)}}}
+	opts := testOptions(b.fakeBackend, testDelegate)
+	opts = append(opts, func(o *options) {
+		o.newBackend = func(gsa.AnisetteProvider, *gsa.Session) loginBackend { return b }
+	})
+	l, err := BeginLogin(Credentials{"owner@example.test", "password"}, s, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.PrepareFamilyReadState(); err == nil {
+		t.Fatal("prepared family tokens before iCloud acceptance")
+	}
+	if _, err := l.Client(); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := l.PrepareFamilyReadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.DSID != "test-dsid" || accepted.ADSID != "test-adsid" || accepted.MMEAuthToken != "test-mme" {
+		t.Fatal("wrong iCloud account binding")
+	}
+	for _, service := range []string{"com.apple.gs.icloud.auth", "com.apple.gs.icloud.family.auth"} {
+		if s.session.Tokens[service] != "issued:"+service {
+			t.Fatal("missing account-bound family service token")
+		}
+	}
+	s.session.DSID = "another-account"
+	if _, err := l.PrepareFamilyReadState(); err == nil {
+		t.Fatal("accepted a cross-account checkpoint")
+	}
+}
+
 func (b *verifiedBackend) VerifiedLoginResult() *gsa.LoginResult {
 	if len(b.submits) == 0 {
 		return nil

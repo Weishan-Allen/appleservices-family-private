@@ -244,7 +244,7 @@ request and checks that the returned client certificate matches its newly
 generated private key. It requires operator-supplied FairPlay signing material;
 none is bundled or generated from an Apple Account password. Offline tests run
 in a Linux container, but Apple issuance, courier acceptance, account binding,
-and a complete Linux-only login have **not** been verified. Do not use a
+  and APS-backed FamilyKit requests have **not** been verified. Do not use a
 production identity for this experiment.
 
 `tools/familyinspect` can use an explicitly selected HTTPS anisette-v3 server
@@ -265,3 +265,17 @@ and refuses all family mutations. A successful build or offline test does not
 prove that Apple will accept the live request or that the returned membership
 belongs to the intended account; verify that separately with a dedicated test
 account before enabling any FI operation.
+
+  On 2026-11-19, a dedicated Linux container completed GSA 2FA and the iCloud
+  delegate exchange with a test account. The optional `cmd/login -family-read-state`
+  flag saved account-bound FamilyKit service tokens and an owner-only
+  `icloud-accepted.json` checkpoint. This state contains sensitive tokens;
+  `-logout` removes both the login session and this checkpoint.
+
+  `tools/familyinspect -linux-no-aps -safe-json` is a separate Linux-only,
+  read-only experiment. It omits the APS push header instead of inventing a
+  token, but still requires the bound account and explicit HTTPS anisette
+  server. In that test, Apple's configuration URL succeeded and the family
+  details URL returned HTTP 401. This does not establish whether APS, a device
+  serial, or another FamilyKit identity check was missing. No member data was
+  retrieved, and the production probe's APS requirement remains the default.

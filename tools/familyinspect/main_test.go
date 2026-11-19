@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -157,6 +158,30 @@ func TestFamilyPushTokenIsNeverInvented(t *testing.T) {
 	setFamilyPushToken(header, bytes.Repeat([]byte{0xab}, 32))
 	if got := header.Get("X-APNS-Push-Token"); got != strings.Repeat("AB", 32) {
 		t.Fatal("valid bound APS token was not forwarded")
+	}
+}
+
+func TestFamilyDetailsErrorDiagnosticIsRedacted(t *testing.T) {
+	for _, test := range []struct {
+		name, contentType, body, want string
+	}{
+		{"json code", "application/json; charset=utf-8", `{"ec":401,"account":"private@example.test","token":"secret"}`, "format=json; code-field=ec; code=401"},
+		{"plist code", "application/x-plist", `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>ErrorID</key><string>AUTH_REQUIRED</string></dict></plist>`, "format=plist; code-field=ErrorID; code=unavailable"},
+		{"unsafe code", "application/json", `{"errorCode":"private@example.test","token":"secret"}`, "format=json; code-field=errorCode; code=unavailable"},
+		{"opaque code", "application/json", `{"code":"ABCDEF1234567890","token":"secret"}`, "format=json; code-field=code; code=unavailable"},
+		{"html", "text/html", `<html>private@example.test secret</html>`, "format=html; code-field=none; code=unavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Content-Type": {test.contentType}}, Body: io.NopCloser(strings.NewReader(test.body))}
+			_, err := readFamilyDetails(resp)
+			if err == nil || !strings.Contains(err.Error(), "HTTP 401; "+test.want) || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "secret") {
+				t.Fatalf("unsafe or missing diagnostic: %v", err)
+			}
+		})
+	}
+	resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"members":[]}`))}
+	if data, err := readFamilyDetails(resp); err != nil || string(data) != `{"members":[]}` {
+		t.Fatalf("successful details changed: %v", err)
 	}
 }
 

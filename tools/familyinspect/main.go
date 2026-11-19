@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -105,6 +106,59 @@ func readLimited(resp *http.Response) ([]byte, error) {
 		return nil, fmt.Errorf("family request returned HTTP %d", resp.StatusCode)
 	}
 	return data, nil
+}
+
+func readFamilyDetails(resp *http.Response) ([]byte, error) {
+	if resp.StatusCode == http.StatusOK {
+		return readLimited(resp)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+	if err != nil || len(data) > 64<<10 {
+		return nil, fmt.Errorf("family details returned HTTP %d; diagnostic unavailable", resp.StatusCode)
+	}
+	format := "other"
+	if contentType, _, parseErr := mime.ParseMediaType(resp.Header.Get("Content-Type")); parseErr == nil {
+		switch contentType {
+		case "application/json", "text/json":
+			format = "json"
+		case "application/x-plist", "text/plist", "application/xml", "text/xml":
+			format = "plist"
+		case "text/html":
+			format = "html"
+		}
+	}
+	code, codeField := "unavailable", "none"
+	if values, decodeErr := decodeObject(data); decodeErr == nil {
+		for _, key := range []string{"ErrorID", "errorCode", "error-code", "ec", "code"} {
+			if value, present := values[key]; present {
+				codeField = key
+				if candidate := safeFamilyErrorCode(value); candidate != "" {
+					code = candidate
+				}
+				break
+			}
+		}
+	}
+	return nil, fmt.Errorf("family details returned HTTP %d; format=%s; code-field=%s; code=%s", resp.StatusCode, format, codeField, code)
+}
+
+func safeFamilyErrorCode(value any) string {
+	var text string
+	switch v := value.(type) {
+	case string:
+		text = v
+	case float64:
+		if v >= 0 && v == math.Trunc(v) && v < 1e9 {
+			text = strconv.FormatInt(int64(v), 10)
+		}
+	}
+	if text == "" || len(text) > 6 || strings.IndexFunc(text, func(r rune) bool {
+		return r < '0' || r > '9'
+	}) >= 0 {
+		return ""
+	}
+	return text
 }
 
 func tokenHeader(dsid, token string) string {
@@ -972,7 +1026,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("family details transport failed: %w", err)
 	}
-	detailsData, err := readLimited(detailsResponse)
+	detailsData, err := readFamilyDetails(detailsResponse)
 	if err != nil {
 		return err
 	}

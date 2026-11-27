@@ -569,6 +569,82 @@ func findSkillValue(v any, key string) any {
 	return nil
 }
 
+func findSkillTimestamp(v any, keys []string) int64 {
+	wanted := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		wanted[normalizeSkillKey(key)] = struct{}{}
+	}
+	var walk func(any) int64
+	walk = func(value any) int64 {
+		switch node := value.(type) {
+		case map[string]any:
+			for key, child := range node {
+				if _, ok := wanted[normalizeSkillKey(key)]; ok {
+					if timestamp := parseSkillTimestamp(child); timestamp != 0 {
+						return timestamp
+					}
+				}
+			}
+			for _, child := range node {
+				if timestamp := walk(child); timestamp != 0 {
+					return timestamp
+				}
+			}
+		case []any:
+			for _, child := range node {
+				if timestamp := walk(child); timestamp != 0 {
+					return timestamp
+				}
+			}
+		}
+		return 0
+	}
+	return walk(v)
+}
+
+func normalizeSkillKey(key string) string {
+	key = strings.ToLower(strings.TrimSpace(key))
+	key = strings.NewReplacer("_", "", "-", "", " ", "").Replace(key)
+	return key
+}
+
+func parseSkillTimestamp(value any) int64 {
+	var raw string
+	switch v := value.(type) {
+	case float64:
+		if v != float64(int64(v)) {
+			return 0
+		}
+		raw = strconv.FormatInt(int64(v), 10)
+	case int64:
+		raw = strconv.FormatInt(v, 10)
+	case int:
+		raw = strconv.Itoa(v)
+	case string:
+		raw = strings.TrimSpace(v)
+	default:
+		return 0
+	}
+	if raw == "" {
+		return 0
+	}
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		for n > 10_000_000_000 {
+			n /= 1000
+		}
+		if n >= 946684800 && n <= 7258118400 { // 2000-01-01 through 2200-01-01 UTC.
+			return n
+		}
+		return 0
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.Unix()
+		}
+	}
+	return 0
+}
+
 func (s *StoreCommerceSession) acceptSkillTerms(ctx context.Context, r map[string]any, offer url.Values, expected string) error {
 	if expected == "" {
 		return &StorageError{Stage: "purchase-skill-terms-consent"}
@@ -654,6 +730,8 @@ type SkillSubscriptionInfo struct {
 	PaidPrice      string `json:"paid_price,omitempty"`
 	PlanName       string `json:"plan_name,omitempty"`
 	AutoRenew      bool   `json:"auto_renew"`
+	RenewalAt      int64  `json:"renewal_at,omitempty"`
+	ExpiresAt      int64  `json:"expires_at,omitempty"`
 	Verified50GB   bool   `json:"verified_50gb"`
 }
 
@@ -716,6 +794,12 @@ func (s *StoreCommerceSession) ReadSkillSubscription(ctx context.Context) (*Skil
 		info.PaidPrice, _ = plan["paidPrice"].(string)
 		info.PlanName, _ = plan["displayName"].(string)
 		info.AutoRenew, _ = findSkillValue(detail, "isAutoRenewEnabled").(bool)
+		info.RenewalAt = findSkillTimestamp(detail, []string{
+			"nextChargeDate", "nextRenewalDate", "renewalDate", "renewalDateMs", "renewalDateTimestamp", "nextBillingDate",
+		})
+		info.ExpiresAt = findSkillTimestamp(detail, []string{
+			"expirationDate", "expiryDate", "expiresDate", "endDate", "expirationDateMs", "expirationDateTimestamp",
+		})
 		info.Verified50GB = info.MatchesTarget(PurchaseTarget{Bytes: 50 * 1024 * 1024 * 1024, PriceMinor: 600, Currency: "CNY", Period: "month"}) ||
 			info.MatchesTarget(PurchaseTarget{Bytes: 50 * 1024 * 1024 * 1024, PriceMinor: 99, Currency: "USD", Period: "month"})
 		return info, nil
